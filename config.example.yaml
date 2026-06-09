@@ -296,6 +296,17 @@ models:
     # - optional, default: undefined (use global setting)
     sendLoadingState: false
 
+    # multimodal: controls whether image content is stripped from requests
+    # - optional, default: undefined (auto-detect from model name)
+    # - when false or not set: image_url entries are stripped from message content
+    #   arrays before forwarding to the upstream server. This prevents tools like
+    #   read_image from poisoning the context of text-only models.
+    # - when true: image content is passed through unchanged
+    # - when not set: llama-swap auto-detects from the model ID, name, and cmd for
+    #   known vision model families (llava, minicpm, gemma3, qwen2-vl, pixtral,
+    #   internvl, cogvlm, idefics, phi*-vision, llama-3-2-vision, llama-4, etc.)
+    multimodal: false
+
     # timeouts: configure proxy connection timeouts for this model
     # - optional, defaults shown below
     # - useful for models running on slower hardware that need longer timeouts

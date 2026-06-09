@@ -170,3 +170,82 @@ models:
 	assert.Equal(t, 0.7, setParams["temperature"])
 	assert.Equal(t, 0.9, setParams["top_p"])
 }
+
+func TestConfig_MultimodalExplicit(t *testing.T) {
+	t.Run("explicitly true", func(t *testing.T) {
+		val := true
+		mc := ModelConfig{Multimodal: &val}
+		assert.True(t, mc.IsMultimodal("any-model"))
+	})
+
+	t.Run("explicitly false", func(t *testing.T) {
+		val := false
+		mc := ModelConfig{Multimodal: &val, Cmd: "llava-model"}
+		assert.False(t, mc.IsMultimodal("llava"))
+	})
+
+	t.Run("nil uses heuristic", func(t *testing.T) {
+		mc := ModelConfig{Cmd: "llama-server -m models/llava-v1.6.gguf"}
+		assert.True(t, mc.IsMultimodal("my-model"))
+	})
+
+	t.Run("nil falls back to false for text models", func(t *testing.T) {
+		mc := ModelConfig{Cmd: "llama-server -m models/llama-3-8b.gguf"}
+		assert.False(t, mc.IsMultimodal("my-text-model"))
+	})
+}
+
+func TestConfig_MultimodalHeuristic(t *testing.T) {
+	tests := []struct {
+		modelID string
+		cmd     string
+		name    string
+		want    bool
+	}{
+		{"llava-v1.6", "llama-server -m llava.gguf", "", true},
+		{"my-model", "llama-server -m llava-v1.6-mistral-7b.gguf", "", true},
+		{"minicpm-v", "", "", true},
+		{"gemma-3-4b", "", "", true},
+		{"qwen2-vl-7b", "", "", true},
+		{"pixtral-12b", "", "", true},
+		{"internvl2-8b", "", "", true},
+		{"cogvlm2", "", "", true},
+		{"idefics2", "", "", true},
+		{"phi-3-vision", "", "", true},
+		{"phi-4-vision", "", "", true},
+		{"llama-3-2-vision-11b", "", "", true},
+		{"llama-4-scout-17b", "", "", true},
+		{"mistral-small-vision", "", "", true},
+		{"vlm-model", "", "", true},
+		{"my-vl-model", "", "", true},
+		// Text-only models should not match
+		{"llama-3-8b", "", "", false},
+		{"qwen-2.5-7b", "", "", false},
+		{"mistral-7b", "", "", false},
+		{"phi-3-mini", "", "", false},
+		{"gemma-2-9b", "", "", false},
+		{"deepseek-r1", "", "", false},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.modelID, func(t *testing.T) {
+			mc := ModelConfig{Cmd: tt.cmd, Name: tt.name}
+			got := mc.IsMultimodal(tt.modelID)
+			assert.Equal(t, tt.want, got)
+		})
+	}
+}
+
+func TestConfig_MultimodalYAML(t *testing.T) {
+	content := strings.NewReader("models:\n  vision-model:\n    cmd: path/to/cmd --port ${PORT}\n    multimodal: true\n  text-model:\n    cmd: path/to/cmd --port ${PORT}\n    multimodal: false\n  auto-model:\n    cmd: path/to/cmd --port ${PORT}\n")
+	cfg, err := LoadConfigFromReader(content)
+	assert.NoError(t, err)
+
+	if assert.NotNil(t, cfg.Models["vision-model"].Multimodal) {
+		assert.True(t, *cfg.Models["vision-model"].Multimodal)
+	}
+	if assert.NotNil(t, cfg.Models["text-model"].Multimodal) {
+		assert.False(t, *cfg.Models["text-model"].Multimodal)
+	}
+	assert.Nil(t, cfg.Models["auto-model"].Multimodal)
+}

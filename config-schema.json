@@ -299,6 +299,11 @@
                         "type": "boolean",
                         "description": "Overrides the global sendLoadingState for this model. Ommitting this property will use the global setting."
                     },
+                    "multimodal": {
+                        "type": "boolean",
+                        "default": false,
+                        "description": "Controls whether image content is stripped from requests. When true, image_url entries in message content arrays are passed through unchanged. When false or omitted, images are stripped for non-vision models. If not set, llama-swap auto-detects from the model name/command for known vision model families (llava, minicpm, gemma3, qwen2-vl, pixtral, internvl, etc.)."
+                    },
                     "unlisted": {
                         "type": "boolean",
                         "default": false,

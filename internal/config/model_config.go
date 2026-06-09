@@ -2,7 +2,9 @@ package config
 
 import (
 	"errors"
+	"regexp"
 	"runtime"
+	"strings"
 )
 
 const (
@@ -51,6 +53,12 @@ type ModelConfig struct {
 
 	// override global setting
 	SendLoadingState *bool `yaml:"sendLoadingState"`
+
+	// Multimodal controls whether image content is stripped from requests.
+	// nil  → auto-detect from model name / cmd via IsMultimodal()
+	// false → always strip image_url content from messages
+	// true  → pass images through unchanged
+	Multimodal *bool `yaml:"multimodal"`
 
 	// Timeout settings for proxy connections
 	Timeouts TimeoutsConfig `yaml:"timeouts"`
@@ -101,6 +109,51 @@ func (m *ModelConfig) UnmarshalYAML(unmarshal func(interface{}) error) error {
 
 func (m *ModelConfig) SanitizedCommand() ([]string, error) {
 	return SanitizeCommand(m.Cmd)
+}
+
+// visionModelPatterns matches known multimodal / vision model identifiers in
+// model IDs and command strings. The patterns are case-insensitive and cover
+// the most popular vision model families available for llama.cpp.
+var visionModelPatterns = []struct {
+	re *regexp.Regexp
+}{
+	{regexp.MustCompile(`(?i)\bllava\b`)},
+	{regexp.MustCompile(`(?i)\bminicpm\b`)},
+	{regexp.MustCompile(`(?i)gemma[-_]?3\b`)},
+	{regexp.MustCompile(`(?i)qwen[-_]?2[-_]?vl\b`)},
+	{regexp.MustCompile(`(?i)qwen[-_]?2\.5[-_]?vl\b`)},
+	{regexp.MustCompile(`(?i)\binternvl`)},
+	{regexp.MustCompile(`(?i)\bpixtral\b`)},
+	{regexp.MustCompile(`(?i)\bcogvlm`)},
+	{regexp.MustCompile(`(?i)\bvlm\b`)},
+	{regexp.MustCompile(`(?i)\bvl[-_]`)},
+	{regexp.MustCompile(`(?i)\bvision\b`)},
+	{regexp.MustCompile(`(?i)\bidefics`)},
+	{regexp.MustCompile(`(?i)phi[-_]?3[-_]?vision\b`)},
+	{regexp.MustCompile(`(?i)phi[-_]?4[-_]?vision\b`)},
+	{regexp.MustCompile(`(?i)llama[-_]?3[-_]?2[-_]?vision\b`)},
+	{regexp.MustCompile(`(?i)llama[-_]?4\b`)},
+	{regexp.MustCompile(`(?i)\bmistral[-_]?small[-_]?vision\b`)},
+}
+
+// IsMultimodal reports whether this model supports multimodal (image) input.
+// If the Multimodal config field is explicitly set, that value is returned.
+// Otherwise a heuristic based on the model ID, name, and command string is used.
+func (m *ModelConfig) IsMultimodal(modelID string) bool {
+	if m.Multimodal != nil {
+		return *m.Multimodal
+	}
+
+	// Check model ID and command string for known vision model patterns.
+	// The cmd typically contains the GGUF filename which is a strong signal.
+	candidate := modelID + " " + m.Cmd + " " + m.Name
+	candidate = strings.ToLower(candidate)
+	for _, p := range visionModelPatterns {
+		if p.re.MatchString(candidate) {
+			return true
+		}
+	}
+	return false
 }
 
 // ModelFilters embeds Filters and adds legacy support for strip_params field

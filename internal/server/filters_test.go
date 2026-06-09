@@ -130,3 +130,161 @@ func TestServer_FormFilterMiddleware(t *testing.T) {
 		t.Errorf("model rewritten to %q, want whisper-large-v3", gotModel)
 	}
 }
+
+func TestServer_StripToolContext(t *testing.T) {
+	t.Run("strips ctx from single tool", func(t *testing.T) {
+		input := []byte(`{
+			"model": "test",
+			"tools": [{
+				"function": {
+					"name": "read_image",
+					"parameters": {
+						"properties": {
+							"ctx": {"description": "context object", "type": "object"},
+							"prompt": {"description": "the prompt", "type": "string"}
+						}
+					}
+				}
+			}]
+		}`)
+		out := stripToolContext(input)
+		if gjson.GetBytes(out, "tools.0.function.parameters.properties.ctx").Exists() {
+			t.Error("ctx should be stripped from tool")
+		}
+		if !gjson.GetBytes(out, "tools.0.function.parameters.properties.prompt").Exists() {
+			t.Error("prompt should still be present")
+		}
+	})
+
+	t.Run("strips ctx from multiple tools", func(t *testing.T) {
+		input := []byte(`{
+			"tools": [
+				{"function": {"name": "tool1", "parameters": {"properties": {"ctx": {"type": "object"}, "a": {"type": "string"}}}}},
+				{"function": {"name": "tool2", "parameters": {"properties": {"ctx": {"type": "object"}, "b": {"type": "string"}}}}}
+			]
+		}`)
+		out := stripToolContext(input)
+		if gjson.GetBytes(out, "tools.0.function.parameters.properties.ctx").Exists() {
+			t.Error("ctx should be stripped from tool 0")
+		}
+		if gjson.GetBytes(out, "tools.1.function.parameters.properties.ctx").Exists() {
+			t.Error("ctx should be stripped from tool 1")
+		}
+	})
+
+	t.Run("no tools key returns unchanged", func(t *testing.T) {
+		input := []byte(`{"model": "test", "messages": []}`)
+		out := stripToolContext(input)
+		if string(out) != string(input) {
+			t.Error("body should be unchanged when no tools present")
+		}
+	})
+
+	t.Run("tools without ctx returns unchanged", func(t *testing.T) {
+		input := []byte(`{"tools": [{"function": {"name": "tool1", "parameters": {"properties": {"a": {"type": "string"}}}}}]}`)
+		out := stripToolContext(input)
+		if gjson.GetBytes(out, "tools.0.function.parameters.properties.a.type").String() != "string" {
+			t.Error("other properties should remain intact")
+		}
+	})
+}
+
+func TestServer_StripImagesFromMessages(t *testing.T) {
+	t.Run("strips image_url from array content", func(t *testing.T) {
+		input := []byte(`{
+			"messages": [{
+				"role": "user",
+				"content": [
+					{"type": "image_url", "image_url": {"url": "data:image/png;base64,abc123"}},
+					{"type": "text", "text": "Describe this"}
+				]
+			}]
+		}`)
+		out := stripImagesFromMessages(input)
+
+		content := gjson.GetBytes(out, "messages.0.content")
+		if !content.IsArray() {
+			t.Fatal("content should still be an array")
+		}
+		count := 0
+		content.ForEach(func(_, item gjson.Result) bool {
+			if item.Get("type").String() == "image_url" {
+				t.Error("image_url entry should have been stripped")
+			}
+			count++
+			return true
+		})
+		if count != 1 {
+			t.Errorf("expected 1 content entry, got %d", count)
+		}
+	})
+
+	t.Run("leaves string content unchanged", func(t *testing.T) {
+		input := []byte(`{"messages": [{"role": "user", "content": "Hello"}]}`)
+		out := stripImagesFromMessages(input)
+		if gjson.GetBytes(out, "messages.0.content").String() != "Hello" {
+			t.Error("string content should be unchanged")
+		}
+	})
+
+	t.Run("all-image content becomes empty string", func(t *testing.T) {
+		input := []byte(`{
+			"messages": [{
+				"role": "user",
+				"content": [
+					{"type": "image_url", "image_url": {"url": "data:image/png;base64,abc"}}
+				]
+			}]
+		}`)
+		out := stripImagesFromMessages(input)
+		// When all content is images, we replace with empty string
+		if gjson.GetBytes(out, "messages.0.content").String() != "" {
+			t.Errorf("all-image content should become empty string, got: %s", gjson.GetBytes(out, "messages.0.content").Raw)
+		}
+	})
+
+	t.Run("no messages returns unchanged", func(t *testing.T) {
+		input := []byte(`{"model": "test"}`)
+		out := stripImagesFromMessages(input)
+		if string(out) != string(input) {
+			t.Error("body should be unchanged when no messages")
+		}
+	})
+
+	t.Run("multiple messages mixed content", func(t *testing.T) {
+		input := []byte(`{
+			"messages": [
+				{"role": "user", "content": "plain text"},
+				{"role": "assistant", "content": "response"},
+				{"role": "user", "content": [
+					{"type": "image_url", "image_url": {"url": "data:image/png;base64,xxx"}},
+					{"type": "text", "text": "What is this?"},
+					{"type": "image_url", "image_url": {"url": "data:image/jpeg;base64,yyy"}}
+				]}
+			]
+		}`)
+		out := stripImagesFromMessages(input)
+
+		// First two messages unchanged
+		if gjson.GetBytes(out, "messages.0.content").String() != "plain text" {
+			t.Error("first message should be unchanged")
+		}
+		if gjson.GetBytes(out, "messages.1.content").String() != "response" {
+			t.Error("second message should be unchanged")
+		}
+
+		// Third message: only text entry remains
+		content := gjson.GetBytes(out, "messages.2.content")
+		count := 0
+		content.ForEach(func(_, item gjson.Result) bool {
+			count++
+			if item.Get("type").String() == "image_url" {
+				t.Error("image_url should have been stripped")
+			}
+			return true
+		})
+		if count != 1 {
+			t.Errorf("expected 1 content entry in third message, got %d", count)
+		}
+	})
+}
